@@ -14,11 +14,18 @@ from datetime import datetime
 DB_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ip_database.json")
 
 
+DEFAULT_CATEGORIES = ["stark-financial"]
+
+
 def load_db():
     if not os.path.exists(DB_FILE):
-        return {"entries": []}
+        return {"entries": [], "categories": list(DEFAULT_CATEGORIES)}
     with open(DB_FILE, "r") as f:
-        return json.load(f)
+        db = json.load(f)
+    # Ensure legacy DBs get the categories field
+    if "categories" not in db:
+        db["categories"] = list(DEFAULT_CATEGORIES)
+    return db
 
 
 def save_db(db):
@@ -55,16 +62,19 @@ def cmd_add(args):
         print(f"Entry '{ip}' already exists. Use 'update' to modify it.")
         sys.exit(1)
 
+    cat = args.category or "uncategorized"
     entry = {
         "ip": ip,
         "type": kind,
         "label": args.label or "",
-        "category": args.category or "uncategorized",
+        "category": cat,
         "tags": args.tags or [],
         "notes": args.notes or "",
         "added": datetime.utcnow().isoformat(),
     }
     db["entries"].append(entry)
+    if cat not in db["categories"]:
+        db["categories"].append(cat)
     save_db(db)
     print(f"Added: {ip}  [{entry['category']}]  {entry['label']}")
 
@@ -93,6 +103,8 @@ def cmd_update(args):
         entry["label"] = args.label
     if args.category is not None:
         entry["category"] = args.category
+        if args.category not in db["categories"]:
+            db["categories"].append(args.category)
     if args.tags is not None:
         entry["tags"] = args.tags
     if args.notes is not None:
@@ -240,6 +252,36 @@ def cmd_export(args):
             print(f"{e['ip']}{label}")
 
 
+def cmd_categories(args):
+    db = load_db()
+    if args.action == "list":
+        counts = {c: 0 for c in db["categories"]}
+        for e in db["entries"]:
+            counts[e["category"]] = counts.get(e["category"], 0) + 1
+        print(f"{'CATEGORY':<25} ENTRIES")
+        print("-" * 35)
+        for cat in sorted(counts):
+            print(f"{cat:<25} {counts[cat]}")
+    elif args.action == "add":
+        if args.name in db["categories"]:
+            print(f"Category '{args.name}' already exists.")
+        else:
+            db["categories"].append(args.name)
+            save_db(db)
+            print(f"Category '{args.name}' added.")
+    elif args.action == "remove":
+        if args.name not in db["categories"]:
+            print(f"Category '{args.name}' not found.")
+            sys.exit(1)
+        in_use = any(e["category"] == args.name for e in db["entries"])
+        if in_use:
+            print(f"Category '{args.name}' is in use by existing entries. Reassign them first.")
+            sys.exit(1)
+        db["categories"].remove(args.name)
+        save_db(db)
+        print(f"Category '{args.name}' removed.")
+
+
 def cmd_stats(args):
     db = load_db()
     entries = db["entries"]
@@ -256,6 +298,10 @@ def cmd_stats(args):
     print(f"Total entries : {len(entries)}")
     print(f"  Hosts        : {types.get('host', 0)}")
     print(f"  Networks     : {types.get('network', 0)}")
+    # Merge known categories (even if empty)
+    for cat in db.get("categories", []):
+        categories.setdefault(cat, 0)
+
     print("\nBy category:")
     for cat, count in sorted(categories.items(), key=lambda x: -x[1]):
         print(f"  {cat:<20} {count}")
@@ -343,6 +389,15 @@ Examples:
     p.add_argument("--format", choices=["text", "json"], default="text")
     p.add_argument("--category", help="Filter by category")
 
+    # categories
+    p = sub.add_parser("categories", help="Manage known categories")
+    cat_sub = p.add_subparsers(dest="action", required=True)
+    cat_sub.add_parser("list", help="List all categories with entry counts")
+    p_add = cat_sub.add_parser("add", help="Add a new category")
+    p_add.add_argument("name")
+    p_rem = cat_sub.add_parser("remove", help="Remove an empty category")
+    p_rem.add_argument("name")
+
     # stats
     sub.add_parser("stats", help="Show statistics")
 
@@ -356,6 +411,7 @@ Examples:
         "search": cmd_search,
         "import": cmd_import,
         "export": cmd_export,
+        "categories": cmd_categories,
         "stats": cmd_stats,
     }[args.command](args)
 
