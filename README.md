@@ -3160,6 +3160,31 @@ done
 unset _domain_list _dns_list
 ```
 
+###### Run Grounding DINO object detection inference via Theta Edge Cloud
+
+```bash
+curl -X POST "https://ondemand.thetaedgecloud.com/infer_request/grounding_dino" \
+  -H "Content-Type: application/json" \
+  -H "Authorization: Bearer $ON_DEMAND_API_ACCESS_TOKEN" \
+  --data-raw '{
+    "input": {
+      "input_img": "$IMAGE_FILENAME",
+      "box_threshold": 0.25,
+      "text_threshold": 0.25,
+      "detection_prompt": "$DETECTION_PROMPT"
+    },
+    "wait": 5,
+    "webhook": "$WEBHOOK_URL"
+  }'
+```
+
+  * `input_img` - image filename (from preSignedUrl API) or a public image URL
+  * `box_threshold` - minimum confidence score for bounding boxes (0.0–1.0)
+  * `text_threshold` - minimum confidence score for text/label matching (0.0–1.0)
+  * `detection_prompt` - text description of objects to detect (e.g. `"cat . dog . person"`)
+  * `wait` - (optional) seconds to wait for a synchronous response before the server returns
+  * `webhook` - (optional) URL to receive the inference result asynchronously
+
 ___
 
 ##### Tool: [httpie](https://httpie.org/)
