@@ -3160,6 +3160,17 @@ done
 unset _domain_list _dns_list
 ```
 
+###### Upload an input file to Theta Edge Cloud via presigned URL
+
+```bash
+curl -X PUT "$PRESIGNED_URL" \
+  -H "Content-Type: application/octet-stream" \
+  --data-binary "@$YOUR_FILE_PATH"
+```
+
+  * `PRESIGNED_URL` - the `presigned_url` value returned by the Create Input Presigned URLs API
+  * `YOUR_FILE_PATH` - local path to the file to upload (e.g. `/path/to/image.jpg`)
+
 ###### Run Grounding DINO object detection inference via Theta Edge Cloud
 
 ```bash
