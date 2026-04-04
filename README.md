@@ -3185,6 +3185,16 @@ curl -X POST "https://ondemand.thetaedgecloud.com/infer_request/grounding_dino" 
   * `wait` - (optional) seconds to wait for a synchronous response before the server returns
   * `webhook` - (optional) URL to receive the inference result asynchronously
 
+###### Poll the result of a Theta Edge Cloud inference request
+
+```bash
+curl -X GET "https://ondemand.thetaedgecloud.com/infer_request/$REQUEST_ID" \
+  -H "Content-Type: application/json" \
+  -H "Authorization: Bearer $ON_DEMAND_API_ACCESS_TOKEN"
+```
+
+  * `REQUEST_ID` - the request ID returned by the inference submission endpoint
+
 ___
 
 ##### Tool: [httpie](https://httpie.org/)
