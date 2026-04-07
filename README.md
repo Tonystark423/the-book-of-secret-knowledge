@@ -3217,6 +3217,14 @@ ___
 agenticpilot run
 ```
 
+###### Run an agentic pipeline with a compute spend limit (in TFUEL-μ units)
+
+```bash
+agenticpilot run --spend 3000
+```
+
+  * `--spend` - maximum compute budget to spend for the pipeline run
+
 ###### Check the status of a running pipeline
 
 ```bash
