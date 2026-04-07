@@ -1693,6 +1693,7 @@ text :arrow_left: encoded
   * [gpg](#tool-gpg)
   * [system-other](#tool-system-other)
   * [curl](#tool-curl)
+  * [agenticpilot](#tool-agenticpilot)
   * [httpie](#tool-httpie)
   * [ssh](#tool-ssh)
   * [linux-dev](#tool-linux-dev)
@@ -3205,6 +3206,28 @@ curl -X GET "https://ondemand.thetaedgecloud.com/infer_request/$REQUEST_ID" \
 ```
 
   * `REQUEST_ID` - the request ID returned by the inference submission endpoint
+
+___
+
+##### Tool: agenticpilot
+
+###### Run an agentic pipeline
+
+```bash
+agenticpilot run
+```
+
+###### Check the status of a running pipeline
+
+```bash
+agenticpilot status
+```
+
+###### Generate a report for a completed pipeline
+
+```bash
+agenticpilot report
+```
 
 ___
 
