@@ -31,6 +31,7 @@ class JournalEntry:
     reference: str = ""
     id: int | None = None
     posted_at: str = ""
+    chain_hash: str = ""  # SHA-256 hash chaining this entry to the previous one
 
 
 VALID_ACCOUNT_TYPES = frozenset({"asset", "liability", "equity", "revenue", "expense"})

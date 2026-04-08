@@ -3,6 +3,7 @@
 import sqlite3
 from datetime import date
 
+from .integrity import compute_entry_hash, GENESIS_HASH
 from .models import (
     Account,
     JournalEntry,
@@ -147,6 +148,47 @@ class Ledger:
                     for ln in entry.lines
                 ],
             )
+
+            # -- Hash chain: chain this entry to the previous one --
+            prev_row = self.conn.execute(
+                "SELECT chain_hash FROM journal_entries "
+                "WHERE id < ? ORDER BY id DESC LIMIT 1",
+                (entry_id,),
+            ).fetchone()
+            prev_hash = prev_row["chain_hash"] if prev_row else GENESIS_HASH
+
+            lines_data = [
+                {
+                    "id": r["id"],
+                    "account_id": r["account_id"],
+                    "debit": r["debit"],
+                    "credit": r["credit"],
+                    "memo": r["memo"],
+                }
+                for r in self.conn.execute(
+                    "SELECT id, account_id, debit, credit, memo "
+                    "FROM journal_lines WHERE journal_entry_id = ? ORDER BY id",
+                    (entry_id,),
+                ).fetchall()
+            ]
+            posted_at = self.conn.execute(
+                "SELECT posted_at FROM journal_entries WHERE id = ?", (entry_id,)
+            ).fetchone()["posted_at"]
+            chain_hash = compute_entry_hash(
+                entry_id=entry_id,
+                entry_date=entry.entry_date,
+                description=entry.description,
+                reference=entry.reference,
+                posted_at=posted_at,
+                lines=lines_data,
+                prev_hash=prev_hash,
+            )
+            self.conn.execute(
+                "UPDATE journal_entries SET chain_hash = ? WHERE id = ?",
+                (chain_hash, entry_id),
+            )
+            # -- end hash chain --
+
             self.conn.execute("COMMIT")
         except Exception:
             self.conn.execute("ROLLBACK")
@@ -321,5 +363,6 @@ def _entry_from_rows(
         description=header["description"],
         reference=header["reference"],
         posted_at=header["posted_at"],
+        chain_hash=header["chain_hash"] if "chain_hash" in header.keys() else "",
         lines=lines,
     )

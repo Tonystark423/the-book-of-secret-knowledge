@@ -29,6 +29,8 @@ from . import db as _db
 from .ledger import Ledger, LedgerError
 from .models import JournalEntry, JournalLine, decimal_to_cents, cents_to_decimal
 from . import reports as _reports
+from .crypto import CryptoLedger, _cents_to_usd
+from .integrity import verify_chain
 
 
 # ------------------------------------------------------------------
@@ -74,6 +76,7 @@ def _print_table(headers: list[tuple[str, int, str]], rows: list[list[str]]) -> 
 def cmd_init(args: argparse.Namespace, conn) -> int:
     _db.initialize_schema(conn)
     _db.seed_chart_of_accounts(conn)
+    _db.ensure_crypto_accounts(conn)
     print(f"Ledger initialized: {args.db}")
     return 0
 
@@ -183,6 +186,8 @@ def cmd_entry_show(args: argparse.Namespace, conn) -> int:
     ref_str = f"  Ref: {entry.reference}" if entry.reference else ""
     print(f"Entry #{entry.id}  {entry.entry_date}  \"{entry.description}\"{ref_str}")
     print(f"Posted: {entry.posted_at}")
+    if entry.chain_hash:
+        print(f"Hash:   {entry.chain_hash}")
     print(_hr(72))
     print(f"  {'DR/CR':<5}  {'CODE':<6}  {'ACCOUNT':<30}  {'DEBIT':>12}  {'CREDIT':>12}")
     print(f"  {_hr(5)}  {_hr(6)}  {_hr(30)}  {_hr(12)}  {_hr(12)}")
@@ -301,6 +306,156 @@ def cmd_report_income_statement(args: argparse.Namespace, conn) -> int:
 
 
 # ------------------------------------------------------------------
+# Crypto sub-command handlers
+# ------------------------------------------------------------------
+
+def cmd_crypto_add_asset(args: argparse.Namespace, conn) -> int:
+    _db.ensure_crypto_accounts(conn)
+    ledger = Ledger(conn)
+    crypto = CryptoLedger(ledger)
+    try:
+        asset = crypto.add_asset(
+            code=args.code,
+            name=args.name,
+            decimals=args.decimals,
+            account_code=args.account,
+        )
+    except (LedgerError, KeyError) as e:
+        print(f"ERROR: {e}", file=sys.stderr)
+        return 1
+    print(f"Asset registered: {asset.code}  {asset.name}  (decimals={asset.decimals})")
+    return 0
+
+
+def cmd_crypto_list_assets(args: argparse.Namespace, conn) -> int:
+    ledger = Ledger(conn)
+    crypto = CryptoLedger(ledger)
+    assets = crypto.list_assets()
+    if not assets:
+        print("No crypto assets registered. Use 'crypto add-asset' to register one.")
+        return 0
+    headers = [("CODE", 8, "<"), ("NAME", 24, "<"), ("DECIMALS", 9, ">"), ("ACCOUNT_ID", 12, ">")]
+    rows = [[a.code, a.name, str(a.decimals), str(a.account_id)] for a in assets]
+    _print_table(headers, rows)
+    return 0
+
+
+def _crypto_op(args: argparse.Namespace, conn, op: str) -> int:
+    """Shared runner for buy / sell / transfer-in / transfer-out / stake-reward."""
+    _db.ensure_crypto_accounts(conn)
+    ledger = Ledger(conn)
+    crypto = CryptoLedger(ledger)
+    try:
+        if op == "buy":
+            eid = crypto.buy(
+                asset_code=args.asset, quantity=args.qty,
+                price_usd=args.price, date=args.date,
+                fee_usd=getattr(args, "fee", "0") or "0",
+                cash_account_code=getattr(args, "cash", "1010") or "1010",
+            )
+            print(f"Buy recorded — entry #{eid}")
+        elif op == "sell":
+            eid = crypto.sell(
+                asset_code=args.asset, quantity=args.qty,
+                price_usd=args.price, date=args.date,
+                fee_usd=getattr(args, "fee", "0") or "0",
+                cash_account_code=getattr(args, "cash", "1010") or "1010",
+            )
+            print(f"Sell recorded — entry #{eid}")
+        elif op == "transfer-in":
+            eid = crypto.transfer_in(
+                asset_code=args.asset, quantity=args.qty,
+                cost_basis_usd=args.cost, date=args.date,
+            )
+            print(f"Transfer in recorded — entry #{eid}")
+        elif op == "transfer-out":
+            eid = crypto.transfer_out(
+                asset_code=args.asset, quantity=args.qty, date=args.date,
+            )
+            print(f"Transfer out recorded — entry #{eid}")
+        elif op == "stake-reward":
+            eid = crypto.stake_reward(
+                asset_code=args.asset, quantity=args.qty,
+                fair_value_usd=args.fmv, date=args.date,
+            )
+            print(f"Staking reward recorded — entry #{eid}")
+    except (LedgerError, KeyError) as e:
+        print(f"ERROR: {e}", file=sys.stderr)
+        return 1
+    return 0
+
+
+def cmd_crypto_holdings(args: argparse.Namespace, conn) -> int:
+    ledger = Ledger(conn)
+    crypto = CryptoLedger(ledger)
+    holdings = crypto.holdings_report()
+    if not holdings:
+        print("No crypto assets registered.")
+        return 0
+    print(f"\nCRYPTO HOLDINGS")
+    print("=" * 58)
+    headers = [("ASSET", 6, "<"), ("NAME", 20, "<"), ("QUANTITY", 20, ">"), ("COST BASIS", 14, ">")]
+    rows = [
+        [h.code, h.name, str(h.quantity), f"${_cents_to_usd(h.cost_basis_cents)}"]
+        for h in holdings
+    ]
+    _print_table(headers, rows)
+    total_cost = sum(h.cost_basis_cents for h in holdings)
+    print(f"\n  {'TOTAL COST BASIS':<46}  ${_cents_to_usd(total_cost):>12}")
+    return 0
+
+
+def cmd_crypto_gains(args: argparse.Namespace, conn) -> int:
+    ledger = Ledger(conn)
+    crypto = CryptoLedger(ledger)
+    start = getattr(args, "from_date", None)
+    end = getattr(args, "to_date", None)
+    rows = crypto.realized_gains_report(start_date=start, end_date=end)
+    if not rows:
+        print("No realized gain/loss events found.")
+        return 0
+    period = ""
+    if start or end:
+        period = f" ({start or '...'} → {end or '...'})"
+    print(f"\nREALIZED GAINS / LOSSES{period}")
+    print("=" * 76)
+    headers = [
+        ("DATE", 12, "<"), ("ASSET", 6, "<"), ("QTY", 16, ">"),
+        ("PROCEEDS", 12, ">"), ("COST BASIS", 12, ">"), ("GAIN/LOSS", 12, ">"),
+    ]
+    table_rows = [
+        [
+            r.tx_date,
+            r.asset_code,
+            str(r.quantity),
+            f"${_cents_to_usd(r.proceeds_cents)}",
+            f"${_cents_to_usd(r.cost_basis_cents)}",
+            f"${_cents_to_usd(r.realized_gain_cents)}",
+        ]
+        for r in rows
+    ]
+    _print_table(headers, table_rows)
+    total_gain = sum(r.realized_gain_cents for r in rows)
+    label = "NET REALIZED GAIN" if total_gain >= 0 else "NET REALIZED LOSS"
+    print(f"\n  {label:<62}  ${_cents_to_usd(total_gain):>12}")
+    return 0
+
+
+# ------------------------------------------------------------------
+# Integrity sub-command handlers
+# ------------------------------------------------------------------
+
+def cmd_integrity_verify(args: argparse.Namespace, conn) -> int:
+    result = verify_chain(conn)
+    if result.ok:
+        print(f"INTEGRITY OK  —  {result.message}")
+        return 0
+    else:
+        print(f"INTEGRITY FAILED  —  {result.message}", file=sys.stderr)
+        return 1
+
+
+# ------------------------------------------------------------------
 # Parser construction
 # ------------------------------------------------------------------
 
@@ -368,6 +523,69 @@ def _build_parser() -> argparse.ArgumentParser:
     rev_p.add_argument("--date", required=True, help="Reversal date (YYYY-MM-DD)")
     rev_p.add_argument("--desc", default=None, help="Optional reversal description")
 
+    # crypto
+    crypto_parser = sub.add_parser("crypto", help="Cryptocurrency asset tracking")
+    crypto_sub = crypto_parser.add_subparsers(dest="crypto_cmd", metavar="action")
+    crypto_sub.required = True
+
+    ca_p = crypto_sub.add_parser("add-asset", help="Register a new crypto asset")
+    ca_p.add_argument("--code",     required=True, help="Ticker symbol (e.g. BTC)")
+    ca_p.add_argument("--name",     required=True, help="Full name (e.g. Bitcoin)")
+    ca_p.add_argument("--decimals", type=int, default=8, help="Decimal precision (default 8)")
+    ca_p.add_argument("--account",  default="1300", metavar="CODE",
+                      help="Asset account code (default: 1300 Digital Assets)")
+
+    crypto_sub.add_parser("list-assets", help="List registered crypto assets")
+
+    buy_p = crypto_sub.add_parser("buy", help="Record a crypto purchase")
+    buy_p.add_argument("--asset", required=True, metavar="CODE")
+    buy_p.add_argument("--qty",   required=True, metavar="AMOUNT")
+    buy_p.add_argument("--price", required=True, metavar="USD", help="Price per unit in USD")
+    buy_p.add_argument("--date",  required=True, metavar="YYYY-MM-DD")
+    buy_p.add_argument("--fee",   default="0",   metavar="USD", help="Exchange/network fee in USD")
+    buy_p.add_argument("--cash",  default="1010", metavar="CODE", help="Cash account code")
+
+    sell_p = crypto_sub.add_parser("sell", help="Record a crypto sale (FIFO gain/loss)")
+    sell_p.add_argument("--asset", required=True, metavar="CODE")
+    sell_p.add_argument("--qty",   required=True, metavar="AMOUNT")
+    sell_p.add_argument("--price", required=True, metavar="USD", help="Sale price per unit in USD")
+    sell_p.add_argument("--date",  required=True, metavar="YYYY-MM-DD")
+    sell_p.add_argument("--fee",   default="0",   metavar="USD")
+    sell_p.add_argument("--cash",  default="1010", metavar="CODE")
+
+    xin_p = crypto_sub.add_parser("transfer-in",
+                                   help="Record receipt of crypto from an external wallet")
+    xin_p.add_argument("--asset", required=True, metavar="CODE")
+    xin_p.add_argument("--qty",   required=True, metavar="AMOUNT")
+    xin_p.add_argument("--cost",  required=True, metavar="USD",
+                        help="Total historical cost basis in USD")
+    xin_p.add_argument("--date",  required=True, metavar="YYYY-MM-DD")
+
+    xout_p = crypto_sub.add_parser("transfer-out",
+                                    help="Record sending crypto to an external wallet")
+    xout_p.add_argument("--asset", required=True, metavar="CODE")
+    xout_p.add_argument("--qty",   required=True, metavar="AMOUNT")
+    xout_p.add_argument("--date",  required=True, metavar="YYYY-MM-DD")
+
+    sr_p = crypto_sub.add_parser("stake-reward", help="Record a staking or yield reward")
+    sr_p.add_argument("--asset", required=True, metavar="CODE")
+    sr_p.add_argument("--qty",   required=True, metavar="AMOUNT")
+    sr_p.add_argument("--fmv",   required=True, metavar="USD",
+                       help="Total fair market value of tokens received, in USD")
+    sr_p.add_argument("--date",  required=True, metavar="YYYY-MM-DD")
+
+    holdings_p = crypto_sub.add_parser("holdings", help="Current holdings and cost basis")
+
+    gains_p = crypto_sub.add_parser("gains", help="Realized gain/loss report")
+    gains_p.add_argument("--from", dest="from_date", metavar="DATE", default=None)
+    gains_p.add_argument("--to",   dest="to_date",   metavar="DATE", default=None)
+
+    # integrity
+    int_parser = sub.add_parser("integrity", help="Tamper-evident ledger verification")
+    int_sub = int_parser.add_subparsers(dest="integrity_cmd", metavar="action")
+    int_sub.required = True
+    int_sub.add_parser("verify", help="Walk the hash-chain and verify every entry")
+
     # report
     rep_parser = sub.add_parser("report", help="Generate financial reports")
     rep_sub = rep_parser.add_subparsers(dest="report_cmd", metavar="report")
@@ -420,6 +638,22 @@ def main(argv: list[str] | None = None) -> int:
                 return cmd_entry_show(args, conn)
             elif args.entry_cmd == "reverse":
                 return cmd_entry_reverse(args, conn)
+
+        elif args.command == "crypto":
+            if args.crypto_cmd == "add-asset":
+                return cmd_crypto_add_asset(args, conn)
+            elif args.crypto_cmd == "list-assets":
+                return cmd_crypto_list_assets(args, conn)
+            elif args.crypto_cmd in ("buy", "sell", "transfer-in", "transfer-out", "stake-reward"):
+                return _crypto_op(args, conn, args.crypto_cmd)
+            elif args.crypto_cmd == "holdings":
+                return cmd_crypto_holdings(args, conn)
+            elif args.crypto_cmd == "gains":
+                return cmd_crypto_gains(args, conn)
+
+        elif args.command == "integrity":
+            if args.integrity_cmd == "verify":
+                return cmd_integrity_verify(args, conn)
 
         elif args.command == "report":
             if args.report_cmd == "trial-balance":
