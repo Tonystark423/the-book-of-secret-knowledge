@@ -1,0 +1,12 @@
+[project]
+name = "sovereign-ledger"
+version = "1.0.0"
+description = "Sovereign Ledger — Stark Financial Holdings"
+requires-python = ">=3.10"
+
+[project.scripts]
+sovereign-ledger = "sovereign_ledger.cli:main"
+
+[build-system]
+requires = ["setuptools"]
+build-backend = "setuptools.backends.legacy:build"
